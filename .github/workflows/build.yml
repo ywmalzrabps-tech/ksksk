@@ -1,0 +1,1426 @@
+name: Build Levi F APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create project files
+        run: |
+          mkdir -p app/src/main/python app/src/main/java/com/leviforwarder/f
+          mkdir -p app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26 app/src/main/res/mipmap-anydpi
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+                  maven("https://chaquo.com/maven")
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven("https://chaquo.com/maven")
+              }
+          }
+          rootProject.name = "LeviF"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.6.1" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+              id("com.chaquo.python") version "16.1.0" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("com.chaquo.python")
+          }
+
+          android {
+              namespace = "com.leviforwarder.f"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.leviforwarder.f"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+                  ndk {
+                      abiFilters += listOf("arm64-v8a")
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          chaquopy {
+              defaultConfig {
+                  version = "3.12"
+                  pip {
+                      install("telethon")
+                      install("python-socks[asyncio]")
+                      install("PySocks")
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/res/drawable/ic_launcher_bg.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <solid android:color="#B71C1C" />
+          </shape>
+          EOF
+
+          cat > app/src/main/res/drawable/ic_launcher_fg.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:pathData="M36,79 L36,29 L74,29 M36,53 L68,53"
+                  android:fillColor="#00000000"
+                  android:strokeColor="#BB66FF"
+                  android:strokeWidth="11"
+                  android:strokeLineJoin="miter"
+                  android:strokeLineCap="butt" />
+          </vector>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_bg" />
+              <foreground android:drawable="@drawable/ic_launcher_fg" />
+          </adaptive-icon>
+          EOF
+
+          cat > app/src/main/res/mipmap-anydpi/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@drawable/ic_launcher_bg" />
+              <item android:drawable="@drawable/ic_launcher_fg" />
+          </layer-list>
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="سورس ليفاي F"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".RunService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/leviforwarder/f/Bridge.kt <<'EOF'
+          package com.leviforwarder.f
+
+          object Bridge {
+              interface Listener {
+                  fun onLog(line: String)
+                  fun onAsk()
+                  fun onState(running: Boolean)
+              }
+
+              @Volatile var listener: Listener? = null
+              @Volatile var running: Boolean = false
+              @Volatile var pendingAsk: Pair<String, String>? = null
+              @Volatile var onFinished: (() -> Unit)? = null
+              private val buf = StringBuilder()
+
+              fun snapshot(): String {
+                  synchronized(buf) {
+                      return buf.toString()
+                  }
+              }
+
+              fun log(line: String) {
+                  synchronized(buf) {
+                      buf.append(line).append('\n')
+                      if (buf.length > 60000) {
+                          buf.delete(0, buf.length - 40000)
+                      }
+                  }
+                  val l = listener
+                  if (l != null) l.onLog(line)
+              }
+
+              fun ask(kind: String, prompt: String) {
+                  pendingAsk = Pair(kind, prompt)
+                  val l = listener
+                  if (l != null) l.onAsk()
+              }
+
+              fun finished() {
+                  running = false
+                  pendingAsk = null
+                  val l = listener
+                  if (l != null) l.onState(false)
+                  val f = onFinished
+                  if (f != null) f()
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/leviforwarder/f/RunService.kt <<'EOF'
+          package com.leviforwarder.f
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.os.Build
+          import android.os.IBinder
+          import android.os.PowerManager
+          import com.chaquo.python.Python
+          import com.chaquo.python.android.AndroidPlatform
+
+          class RunService : Service() {
+              private var wake: PowerManager.WakeLock? = null
+
+              override fun onBind(intent: Intent?): IBinder? {
+                  return null
+              }
+
+              private fun py(): Python {
+                  if (!Python.isStarted()) {
+                      Python.start(AndroidPlatform(this))
+                  }
+                  return Python.getInstance()
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (intent != null && intent.action == "STOP") {
+                      if (!Bridge.running) {
+                          stopSelf()
+                      } else {
+                          Thread {
+                              try {
+                                  py().getModule("runner").callAttr("stop")
+                              } catch (e: Exception) {
+                              }
+                          }.start()
+                      }
+                      return START_NOT_STICKY
+                  }
+
+                  var mode = "forward"
+                  if (intent != null) {
+                      val m = intent.getStringExtra("mode")
+                      if (m != null) mode = m
+                  }
+                  goForeground()
+                  if (!Bridge.running) {
+                      Bridge.running = true
+                      Bridge.onFinished = {
+                          try {
+                              wake?.release()
+                          } catch (e: Exception) {
+                          }
+                          stopForeground(true)
+                          stopSelf()
+                      }
+                      val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                      val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "levif:run")
+                      wl.acquire(12L * 60L * 60L * 1000L)
+                      wake = wl
+                      val l = Bridge.listener
+                      if (l != null) l.onState(true)
+                      val dir = filesDir.absolutePath
+                      Thread {
+                          try {
+                              py().getModule("runner").callAttr("start", Bridge, dir, mode)
+                          } catch (e: Exception) {
+                              Bridge.log("خطأ: " + e.toString())
+                              Bridge.finished()
+                          }
+                      }.start()
+                  }
+                  return START_NOT_STICKY
+              }
+
+              private fun goForeground() {
+                  val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  val builder: Notification.Builder
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(
+                          NotificationChannel("run", "سورس ليفاي F", NotificationManager.IMPORTANCE_LOW)
+                      )
+                      builder = Notification.Builder(this, "run")
+                  } else {
+                      builder = Notification.Builder(this)
+                  }
+                  val n = builder
+                      .setContentTitle("سورس ليفاي F")
+                      .setContentText("السكربت شغال")
+                      .setSmallIcon(android.R.drawable.stat_sys_upload)
+                      .setOngoing(true)
+                      .build()
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                  } else {
+                      startForeground(1, n)
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/leviforwarder/f/MainActivity.kt <<'EOF'
+          package com.leviforwarder.f
+
+          import android.Manifest
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.PowerManager
+          import android.provider.Settings
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.ViewGroup
+          import android.widget.Button
+          import android.widget.CheckBox
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          import com.chaquo.python.Python
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.File
+
+          class MainActivity : Activity(), Bridge.Listener {
+              private lateinit var logView: TextView
+              private lateinit var scroll: ScrollView
+              private lateinit var startBtn: Button
+              private lateinit var stopBtn: Button
+              private lateinit var listBtn: Button
+              private lateinit var checkBtn: Button
+              private var pendingDialog: AlertDialog? = null
+
+              private fun dp(v: Int): Int {
+                  return (v * resources.displayMetrics.density).toInt()
+              }
+
+              private fun rowParams(): LinearLayout.LayoutParams {
+                  return LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+              }
+
+              private fun makeRow(): LinearLayout {
+                  val r = LinearLayout(this)
+                  r.orientation = LinearLayout.HORIZONTAL
+                  return r
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(Color.parseColor("#14101A"))
+                  root.setPadding(dp(14), dp(40), dp(14), dp(14))
+
+                  val title = TextView(this)
+                  title.text = "سورس ليفاي F"
+                  title.textSize = 22f
+                  title.setTextColor(Color.parseColor("#BB66FF"))
+                  title.typeface = Typeface.DEFAULT_BOLD
+
+                  val row1 = makeRow()
+                  startBtn = Button(this)
+                  startBtn.text = "▶ تشغيل"
+                  startBtn.setOnClickListener { startRun("forward") }
+                  stopBtn = Button(this)
+                  stopBtn.text = "⏹ إيقاف"
+                  stopBtn.setOnClickListener { stopRun() }
+                  row1.addView(startBtn, rowParams())
+                  row1.addView(stopBtn, rowParams())
+
+                  val row2 = makeRow()
+                  val setBtn = Button(this)
+                  setBtn.text = "⚙ إعدادات"
+                  setBtn.setOnClickListener { showSettings() }
+                  checkBtn = Button(this)
+                  checkBtn.text = "🔍 فحص الروابط"
+                  checkBtn.setOnClickListener { startRun("check") }
+                  row2.addView(setBtn, rowParams())
+                  row2.addView(checkBtn, rowParams())
+
+                  val row3 = makeRow()
+                  listBtn = Button(this)
+                  listBtn.text = "📋 مجموعاتي"
+                  listBtn.setOnClickListener { startRun("list") }
+                  val outBtn = Button(this)
+                  outBtn.text = "🔑 تسجيل خروج"
+                  outBtn.setOnClickListener { logout() }
+                  row3.addView(listBtn, rowParams())
+                  row3.addView(outBtn, rowParams())
+
+                  val row4 = makeRow()
+                  val clearBtn = Button(this)
+                  clearBtn.text = "🧹 مسح السجل"
+                  clearBtn.setOnClickListener { logView.text = "" }
+                  row4.addView(clearBtn, rowParams())
+
+                  logView = TextView(this)
+                  logView.setTextColor(Color.parseColor("#E6D3FF"))
+                  logView.textSize = 13f
+                  logView.typeface = Typeface.MONOSPACE
+                  logView.setTextIsSelectable(true)
+                  scroll = ScrollView(this)
+                  scroll.addView(logView)
+
+                  root.addView(title)
+                  root.addView(row1)
+                  root.addView(row2)
+                  root.addView(row3)
+                  root.addView(row4)
+                  root.addView(
+                      scroll,
+                      LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                  )
+                  setContentView(root)
+              }
+
+              override fun onStart() {
+                  super.onStart()
+                  Bridge.listener = this
+                  logView.text = Bridge.snapshot()
+                  scrollDown()
+                  updateButtons(Bridge.running)
+                  showPending()
+              }
+
+              override fun onStop() {
+                  super.onStop()
+                  Bridge.listener = null
+                  val d = pendingDialog
+                  if (d != null) d.dismiss()
+                  pendingDialog = null
+              }
+
+              private fun askBattery() {
+                  if (Build.VERSION.SDK_INT < 23) return
+                  try {
+                      val prefs = getSharedPreferences("p", MODE_PRIVATE)
+                      if (prefs.getBoolean("batt", false)) return
+                      val pm = getSystemService(POWER_SERVICE) as PowerManager
+                      if (pm.isIgnoringBatteryOptimizations(packageName)) return
+                      prefs.edit().putBoolean("batt", true).apply()
+                      val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                      i.data = Uri.parse("package:" + packageName)
+                      startActivity(i)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun startRun(mode: String) {
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                  }
+                  val i = Intent(this, RunService::class.java)
+                  i.putExtra("mode", mode)
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      startForegroundService(i)
+                  } else {
+                      startService(i)
+                  }
+                  updateButtons(true)
+                  askBattery()
+              }
+
+              private fun stopRun() {
+                  val i = Intent(this, RunService::class.java)
+                  i.action = "STOP"
+                  startService(i)
+                  Bridge.log("جاري الإيقاف...")
+              }
+
+              private fun logout() {
+                  if (Bridge.running) {
+                      Toast.makeText(this, "أوقف التشغيل أولاً", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  val b = AlertDialog.Builder(this)
+                  b.setMessage("تسجيل الخروج ومسح الجلسة المحفوظة؟")
+                  b.setPositiveButton("نعم") { _, _ ->
+                      val fs = filesDir.listFiles()
+                      if (fs != null) {
+                          for (f in fs) {
+                              if (f.name.startsWith("levi_f.session")) f.delete()
+                          }
+                      }
+                      Bridge.log("تم مسح الجلسة. راح يطلب تسجيل دخول جديد عند التشغيل.")
+                  }
+                  b.setNegativeButton("لا", null)
+                  b.show()
+              }
+
+              private fun updateButtons(running: Boolean) {
+                  startBtn.isEnabled = !running
+                  listBtn.isEnabled = !running
+                  checkBtn.isEnabled = !running
+                  stopBtn.isEnabled = running
+              }
+
+              private fun scrollDown() {
+                  scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+              }
+
+              // ---------- الإعدادات ----------
+              private fun settingsFile(): File {
+                  return File(filesDir, "settings.json")
+              }
+
+              private fun loadSettings(): JSONObject {
+                  val d = JSONObject()
+                  d.put("source", "-1004356912418")
+                  d.put("targets", JSONArray().put("-1003939717423"))
+                  d.put("count", 0)
+                  d.put("batch", 15)
+                  d.put("dmin", 6.0)
+                  d.put("dmax", 7.0)
+                  d.put("hide", true)
+                  d.put("proxy", "")
+                  try {
+                      val f = settingsFile()
+                      if (f.exists()) {
+                          val s = JSONObject(f.readText())
+                          val it = s.keys()
+                          while (it.hasNext()) {
+                              val k = it.next()
+                              d.put(k, s.get(k))
+                          }
+                      }
+                  } catch (e: Exception) {
+                  }
+                  return d
+              }
+
+              private fun makeLabel(t: String): TextView {
+                  val tv = TextView(this)
+                  tv.text = t
+                  tv.textSize = 13f
+                  tv.setPadding(0, dp(10), 0, 0)
+                  return tv
+              }
+
+              private fun makeField(value: String, lines: Int, type: Int): EditText {
+                  val e = EditText(this)
+                  e.setText(value)
+                  if (lines > 1) {
+                      e.inputType = type or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                      e.minLines = lines
+                      e.gravity = Gravity.TOP
+                  } else {
+                      e.inputType = type
+                  }
+                  return e
+              }
+
+              private fun fmt(d: Double): String {
+                  return if (d == Math.floor(d)) d.toInt().toString() else d.toString()
+              }
+
+              private fun makePreset(name: String, a: String, b: String, minE: EditText, maxE: EditText): Button {
+                  val btn = Button(this)
+                  btn.text = name
+                  btn.setOnClickListener {
+                      minE.setText(a)
+                      maxE.setText(b)
+                  }
+                  return btn
+              }
+
+              private fun showSettings() {
+                  val s = loadSettings()
+                  val tg = s.getJSONArray("targets")
+                  val sb = StringBuilder()
+                  for (i in 0 until tg.length()) {
+                      if (i > 0) sb.append("\n")
+                      sb.append(tg.getString(i))
+                  }
+
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.setPadding(dp(20), dp(8), dp(20), dp(8))
+
+                  val text = InputType.TYPE_CLASS_TEXT
+                  val num = InputType.TYPE_CLASS_NUMBER
+                  val dec = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+
+                  val srcE = makeField(s.getString("source"), 1, text)
+                  val tgtE = makeField(sb.toString(), 4, text)
+                  val countE = makeField(s.getInt("count").toString(), 1, num)
+                  val batchE = makeField(s.getInt("batch").toString(), 1, num)
+                  val dminE = makeField(fmt(s.getDouble("dmin")), 1, dec)
+                  val dmaxE = makeField(fmt(s.getDouble("dmax")), 1, dec)
+                  val proxyE = makeField(s.optString("proxy", ""), 1, text)
+                  val hideC = CheckBox(this)
+                  hideC.text = "إخفاء اسم المرسل"
+                  hideC.isChecked = s.getBoolean("hide")
+
+                  val presets = makeRow()
+                  presets.addView(makePreset("🐢 بطيء", "10", "15", dminE, dmaxE), rowParams())
+                  presets.addView(makePreset("🚶 متوسط", "6", "7", dminE, dmaxE), rowParams())
+                  presets.addView(makePreset("🚀 سريع", "3", "4", dminE, dmaxE), rowParams())
+
+                  box.addView(makeLabel("المستودع: رقم أو @يوزر أو رابط (عام/خاص)"))
+                  box.addView(srcE)
+                  box.addView(makeLabel("المجموعات المنقول إليها: أرقام أو روابط (وحدة بكل سطر)"))
+                  box.addView(tgtE)
+                  box.addView(makeLabel("عدد الرسائل لكل مجموعة (0 = الكل)"))
+                  box.addView(countE)
+                  box.addView(makeLabel("حجم الدفعة (1-100)"))
+                  box.addView(batchE)
+                  box.addView(makeLabel("السرعة: الانتظار بين الدفعات بالثواني (من / إلى)"))
+                  box.addView(presets)
+                  box.addView(dminE)
+                  box.addView(dmaxE)
+                  box.addView(makeLabel("بروكسي (اختياري): socks5://ip:port أو رابط tg://proxy?..."))
+                  box.addView(proxyE)
+                  box.addView(hideC)
+
+                  val sv = ScrollView(this)
+                  sv.addView(box)
+
+                  val builder = AlertDialog.Builder(this)
+                  builder.setTitle("⚙ الإعدادات")
+                  builder.setView(sv)
+                  builder.setPositiveButton("حفظ", null)
+                  builder.setNegativeButton("إلغاء", null)
+                  val dlg = builder.create()
+                  dlg.show()
+
+                  val activity = this
+                  dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                      val src = srcE.text.toString().trim()
+                      val targets = ArrayList<String>()
+                      for (part in tgtE.text.toString().split("\n", ",", " ")) {
+                          val p = part.trim()
+                          if (p.isNotEmpty()) targets.add(p)
+                      }
+                      val count = countE.text.toString().trim().toIntOrNull()
+                      val batch = batchE.text.toString().trim().toIntOrNull()
+                      val dmin = dminE.text.toString().trim().toDoubleOrNull()
+                      val dmax = dmaxE.text.toString().trim().toDoubleOrNull()
+                      val bad = src.isEmpty() || targets.isEmpty() || count == null || count < 0 ||
+                          batch == null || batch < 1 || dmin == null || dmax == null ||
+                          dmin < 0 || dmax < dmin
+                      if (bad) {
+                          Toast.makeText(activity, "تأكد من القيم", Toast.LENGTH_SHORT).show()
+                      } else {
+                          val out = JSONObject()
+                          out.put("source", src)
+                          val arr = JSONArray()
+                          for (t in targets) arr.put(t)
+                          out.put("targets", arr)
+                          out.put("count", count)
+                          out.put("batch", batch)
+                          out.put("dmin", dmin)
+                          out.put("dmax", dmax)
+                          out.put("hide", hideC.isChecked)
+                          out.put("proxy", proxyE.text.toString().trim())
+                          settingsFile().writeText(out.toString())
+                          Toast.makeText(activity, "تم الحفظ (تطبق عند التشغيل القادم)", Toast.LENGTH_SHORT).show()
+                          dlg.dismiss()
+                      }
+                  }
+              }
+
+              // ---------- أسئلة تسجيل الدخول ----------
+              private fun showPending() {
+                  val p = Bridge.pendingAsk
+                  if (p == null) return
+                  val cur = pendingDialog
+                  if (cur != null && cur.isShowing) return
+                  val input = EditText(this)
+                  if (p.first == "phone") {
+                      input.inputType = InputType.TYPE_CLASS_PHONE
+                  } else if (p.first == "code") {
+                      input.inputType = InputType.TYPE_CLASS_NUMBER
+                  } else {
+                      input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                  }
+                  val b = AlertDialog.Builder(this)
+                  b.setMessage(p.second)
+                  b.setView(input)
+                  b.setCancelable(false)
+                  b.setPositiveButton("موافق") { _, _ -> submit(input.text.toString()) }
+                  b.setNegativeButton("إلغاء") { _, _ -> submit("") }
+                  pendingDialog = b.show()
+              }
+
+              private fun submit(text: String) {
+                  Bridge.pendingAsk = null
+                  Thread {
+                      try {
+                          Python.getInstance().getModule("runner").callAttr("submit", text)
+                      } catch (e: Exception) {
+                      }
+                  }.start()
+              }
+
+              override fun onLog(line: String) {
+                  runOnUiThread {
+                      logView.append(line + "\n")
+                      scrollDown()
+                  }
+              }
+
+              override fun onAsk() {
+                  runOnUiThread { showPending() }
+              }
+
+              override fun onState(running: Boolean) {
+                  runOnUiThread { updateButtons(running) }
+              }
+          }
+          EOF
+          cat > app/src/main/python/runner.py <<'EOF'
+          import asyncio
+          import queue
+          import threading
+          import traceback
+
+          import forwarder
+
+          _answers = queue.Queue()
+          _stop = threading.Event()
+          _thread = None
+
+
+          def start(bridge, data_dir, mode="forward"):
+              global _thread
+              if _thread is not None and _thread.is_alive():
+                  return
+              _stop.clear()
+              while not _answers.empty():
+                  _answers.get_nowait()
+
+              async def ask(kind, prompt):
+                  bridge.ask(kind, prompt)
+                  while True:
+                      try:
+                          text = _answers.get_nowait()
+                          if not text.strip():
+                              raise RuntimeError("تم الإلغاء")
+                          return text
+                      except queue.Empty:
+                          if _stop.is_set():
+                              raise RuntimeError("تم الإيقاف")
+                          await asyncio.sleep(0.5)
+
+              def target():
+                  loop = asyncio.new_event_loop()
+                  asyncio.set_event_loop(loop)
+                  try:
+                      loop.run_until_complete(
+                          forwarder.run(bridge.log, ask, _stop, str(data_dir), str(mode)))
+                  except Exception:
+                      bridge.log(traceback.format_exc())
+                  finally:
+                      try:
+                          loop.close()
+                      except Exception:
+                          pass
+                      bridge.finished()
+
+              _thread = threading.Thread(target=target, daemon=True)
+              _thread.start()
+
+
+          def submit(text):
+              _answers.put(str(text))
+
+
+          def stop():
+              _stop.set()
+          EOF
+
+          cat > app/src/main/python/forwarder.py <<'EOF'
+          import asyncio
+          import json
+          import os
+          import random
+          import re
+          import time
+          import traceback
+          from urllib.parse import parse_qs, unquote, urlparse
+
+          from telethon import TelegramClient, utils
+          from telethon import errors as E
+          from telethon.network import connection as tconn
+          from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
+          from telethon.tl.types import ChatInviteAlready, ChatInvitePeek
+
+          # ============ الإعدادات الثابتة ============
+          API_ID = 37385843
+          API_HASH = "996d40aa1fab817cfdb55dcb32fe1cba"
+          SESSION_NAME = "levi_f"
+          POOL = 0
+          MIN_DELAY_FLOOR = 0
+          USE_FILTER = False
+          DONE_FILE = "forwarded_ids.json"
+          SAVE_EVERY = 300
+          # ===========================================
+
+          # هذي تنقرأ من شاشة الإعدادات بالتطبيق (settings.json)
+          SOURCE = 0
+          TARGETS = []
+          COUNT = 0
+          BATCH_SIZE = 15
+          DELAY_MIN = 6.0
+          DELAY_MAX = 7.0
+          HIDE_SENDER = True
+          CACHE_FILE = "source_cache.json"
+
+          BLOCKED_PREFIXES = [
+              "كسم", "كسخ", "كسك", "اغتصب", "بغتصب", "شرموط", "قحب", "كحب",
+              "منيوك", "ديوث",
+          ]
+          BLOCKED_EXACT = {
+              "كس", "زب", "زبي", "زبك", "عير", "عيري", "طيز", "طيزك",
+              "نيك", "انيك", "انيج", "نيج", "اشنق", "اذبح", "اقتل",
+          }
+
+          INVITE_RE = re.compile(r"(?:t\.me|telegram\.me|telegram\.dog)/(?:\+|joinchat/)([A-Za-z0-9_-]+)")
+          TGJOIN_RE = re.compile(r"tg://join\?invite=([A-Za-z0-9_-]+)")
+          TGDOMAIN_RE = re.compile(r"tg://resolve\?domain=([A-Za-z0-9_]+)")
+          PRIVATE_RE = re.compile(r"(?:t\.me|telegram\.me)/c/(\d+)")
+          USER_RE = re.compile(r"(?:t\.me|telegram\.me|telegram\.dog)/([A-Za-z0-9_]{4,})")
+
+          STOP = None
+          _LOG = print
+
+          TRANSIENT = (ConnectionError, OSError, asyncio.TimeoutError, E.ServerError, E.TimedOutError)
+          FATAL_TARGET = (
+              E.ChatWriteForbiddenError, E.ChatAdminRequiredError, E.UserBannedInChannelError,
+              E.ChannelPrivateError, E.ChatRestrictedError, E.PeerIdInvalidError,
+          )
+
+
+          def log(*a):
+              _LOG(" ".join(str(x) for x in a))
+
+
+          def stopped():
+              return STOP is not None and STOP.is_set()
+
+
+          async def nap(sec):
+              end = time.time() + sec
+              while time.time() < end:
+                  if stopped():
+                      return
+                  await asyncio.sleep(min(1, max(0.05, end - time.time())))
+
+
+          def is_blocked(text):
+              for token in text.replace("\n", " ").split():
+                  t = token.strip(".,!?؟،:;\"'()[]")
+                  variants = {t}
+                  if len(t) >= 3 and t[0] in "وبفل":
+                      variants.add(t[1:])
+                  for w in variants:
+                      if w in BLOCKED_EXACT:
+                          return True
+                      if any(w.startswith(p) for p in BLOCKED_PREFIXES):
+                          return True
+              return False
+
+
+          def load_json(path, default):
+              if os.path.exists(path):
+                  try:
+                      with open(path, "r", encoding="utf-8") as f:
+                          return json.load(f)
+                  except Exception:
+                      pass
+              return default
+
+
+          def save_json(path, data):
+              tmp = path + ".tmp"
+              with open(tmp, "w", encoding="utf-8") as f:
+                  json.dump(data, f, ensure_ascii=False)
+              os.replace(tmp, path)
+
+
+          def load_state():
+              fresh = {"source": SOURCE, "top_id": 0, "bottom_id": 0,
+                       "complete": False, "scanned": 0, "messages": {}}
+              data = load_json(CACHE_FILE, None)
+              if not data or data.get("source") != SOURCE:
+                  return fresh
+              for k, v in fresh.items():
+                  data.setdefault(k, v)
+              data["messages"] = {int(k): v for k, v in data["messages"].items()}
+              return data
+
+
+          def save_state(state):
+              out = dict(state)
+              out["messages"] = {str(k): v for k, v in state["messages"].items()}
+              save_json(CACHE_FILE, out)
+
+
+          def add_message(state, m, stats):
+              if m.action is not None or not m.text:
+                  return
+              if USE_FILTER and is_blocked(m.text):
+                  stats["skipped"] += 1
+                  return
+              state["messages"][m.id] = 1
+              stats["added"] += 1
+
+
+          # ---------------- الاتصال والبروكسي ----------------
+          def parse_proxy(raw):
+              raw = (raw or "").strip()
+              if not raw:
+                  return None, None
+              m = re.match(r"^(?:tg://|https?://t\.me/)proxy\?(.+)$", raw)
+              if m:
+                  q = parse_qs(m.group(1))
+                  server = q["server"][0]
+                  port = int(q["port"][0])
+                  secret = q.get("secret", [""])[0]
+                  return "mtproxy", (server, port, secret)
+              u = urlparse(raw if "://" in raw else "socks5://" + raw)
+              scheme = u.scheme.lower()
+              if scheme in ("socks5", "socks4", "http") and u.hostname and u.port:
+                  user = unquote(u.username) if u.username else None
+                  pwd = unquote(u.password) if u.password else None
+                  return "socks", (scheme, u.hostname, u.port, True, user, pwd)
+              raise ValueError("صيغة البروكسي غير مفهومة")
+
+
+          def build_client(proxy_raw):
+              kw = dict(
+                  connection_retries=3,
+                  retry_delay=2,
+                  timeout=20,
+                  request_retries=5,
+                  auto_reconnect=True,
+                  flood_sleep_threshold=60,
+                  device_model="Levi F",
+                  system_version="Android",
+                  app_version="1.0",
+                  lang_code="ar",
+                  system_lang_code="ar",
+              )
+              try:
+                  kind, val = parse_proxy(proxy_raw)
+              except Exception as e:
+                  log(f"⚠ البروكسي تجاهلته: {e}")
+                  kind, val = None, None
+              if kind == "mtproxy":
+                  kw["connection"] = tconn.ConnectionTcpMTProxyRandomizedIntermediate
+                  kw["proxy"] = val
+                  log(f"استخدام MTProxy: {val[0]}:{val[1]}")
+              elif kind == "socks":
+                  kw["proxy"] = val
+                  log(f"استخدام بروكسي: {val[0]}://{val[1]}:{val[2]}")
+              return TelegramClient(SESSION_NAME, API_ID, API_HASH, **kw)
+
+
+          async def connect(client):
+              for i in range(1, 6):
+                  if stopped():
+                      raise RuntimeError("تم الإيقاف")
+                  try:
+                      await asyncio.wait_for(client.connect(), 30)
+                      if client.is_connected():
+                          log("✅ تم الاتصال بتيليجرام")
+                          return
+                  except Exception as e:
+                      log(f"فشل الاتصال ({i}/5): {type(e).__name__} {e}")
+                  try:
+                      await client.disconnect()
+                  except Exception:
+                      pass
+                  await nap(3)
+              raise RuntimeError(
+                  "تعذر الاتصال بتيليجرام. تأكد من الإنترنت، وفعّل VPN "
+                  "أو ضيف بروكسي من الإعدادات (تيليجرام محجوب عند بعض المزودين).")
+
+
+          async def ensure_connected(client):
+              if not client.is_connected():
+                  await connect(client)
+
+
+          # ---------------- تسجيل الدخول ----------------
+          def clean_phone(p):
+              p = re.sub(r"[^\d+]", "", p)
+              if re.fullmatch(r"07\d{9}", p):
+                  p = "+964" + p[1:]
+              elif p.startswith("00"):
+                  p = "+" + p[2:]
+              elif not p.startswith("+"):
+                  p = "+" + p
+              return p
+
+
+          def describe_code_type(t):
+              n = type(t).__name__
+              if "App" in n:
+                  return "الكود وصل داخل تطبيق تيليجرام (افتح محادثة «Telegram» الرسمية)."
+              if "Sms" in n:
+                  return "الكود وصل برسالة SMS."
+              if "Call" in n:
+                  return "الكود راح يجيك باتصال هاتفي."
+              return f"طريقة الإرسال: {n}"
+
+
+          async def login(client, ask):
+              log("جاري الاتصال بتيليجرام...")
+              await connect(client)
+              if await client.is_user_authorized():
+                  return
+              log("أول تسجيل دخول: لازم رقم الهاتف والكود.")
+              phone = None
+              sent = None
+              for _ in range(6):
+                  if stopped():
+                      raise RuntimeError("تم الإيقاف")
+                  if sent is None:
+                      raw = await ask(
+                          "phone",
+                          "اكتب رقم هاتفك مع رمز الدولة (مثال: +9647xxxxxxxxx)")
+                      phone = clean_phone(raw)
+                      log(f"جاري طلب الكود للرقم {phone} ...")
+                      try:
+                          sent = await asyncio.wait_for(client.send_code_request(phone), 45)
+                      except E.PhoneNumberInvalidError:
+                          log("❌ الرقم غير صحيح، جرب مرة ثانية.")
+                          continue
+                      except E.PhoneNumberBannedError:
+                          raise RuntimeError("هذا الرقم محظور من تيليجرام.")
+                      except E.ApiIdInvalidError:
+                          raise RuntimeError("API_ID / API_HASH غير صالحين.")
+                      except E.FloodWaitError as e:
+                          raise RuntimeError(
+                              f"تيليجرام حظر الطلبات مؤقتاً، انتظر {e.seconds // 60 + 1} دقيقة وحاول.")
+                      except asyncio.TimeoutError:
+                          raise RuntimeError(
+                              "انتهت مهلة طلب الكود: الاتصال ضعيف أو تيليجرام محجوب. جرب VPN أو بروكسي.")
+                      log("✅ تم طلب الكود. " + describe_code_type(sent.type))
+
+                  code = await ask("code", "اكتب الكود اللي وصلك (يقبل مسافات)")
+                  digits = re.sub(r"\D", "", code)
+                  try:
+                      await client.sign_in(phone, digits, phone_code_hash=sent.phone_code_hash)
+                      return
+                  except E.SessionPasswordNeededError:
+                      for _ in range(3):
+                          pw = await ask("password", "اكتب باسوورد التحقق بخطوتين")
+                          try:
+                              await client.sign_in(password=pw)
+                              return
+                          except E.PasswordHashInvalidError:
+                              log("❌ الباسوورد غلط، جرب مرة ثانية.")
+                      raise RuntimeError("الباسوورد غلط عدة مرات.")
+                  except E.PhoneCodeInvalidError:
+                      log("❌ الكود غلط، اكتبه مرة ثانية.")
+                  except E.PhoneCodeExpiredError:
+                      log("⌛ الكود انتهت صلاحيته، راح أطلب كود جديد.")
+                      sent = None
+              raise RuntimeError("فشل تسجيل الدخول بعد عدة محاولات.")
+          # ---------------- الروابط والمعرّفات ----------------
+          async def resolve_invite(client, h):
+              try:
+                  info = await client(CheckChatInviteRequest(h))
+              except (E.InviteHashExpiredError, E.InviteHashInvalidError):
+                  raise RuntimeError("رابط الدعوة منتهي أو غير صالح")
+              if isinstance(info, (ChatInviteAlready, ChatInvitePeek)):
+                  return utils.get_peer_id(info.chat)
+              log("أنضم للمجموعة عبر رابط الدعوة...")
+              try:
+                  upd = await client(ImportChatInviteRequest(h))
+              except E.InviteRequestSentError:
+                  raise RuntimeError("أرسلت طلب انضمام، لازم المشرف يوافق وبعدها أعد المحاولة")
+              except (E.InviteHashExpiredError, E.InviteHashInvalidError):
+                  raise RuntimeError("رابط الدعوة منتهي أو غير صالح")
+              chats = getattr(upd, "chats", None)
+              if chats:
+                  return utils.get_peer_id(chats[0])
+              raise RuntimeError("تعذر تحديد المجموعة بعد الانضمام")
+
+
+          async def resolve(client, v):
+              v = str(v).strip().strip("<>\"'")
+              if re.fullmatch(r"-?\d+", v):
+                  return int(v)
+              v = re.sub(r"(t\.me|telegram\.me)/s/", r"\1/", v)
+              m = PRIVATE_RE.search(v)
+              if m:
+                  return int("-100" + m.group(1))
+              m = INVITE_RE.search(v) or TGJOIN_RE.search(v)
+              if m:
+                  return await resolve_invite(client, m.group(1))
+              if v.startswith("+") and not v[1:].isdigit():
+                  return await resolve_invite(client, v[1:])
+              m = USER_RE.search(v) or TGDOMAIN_RE.search(v)
+              name = m.group(1) if m else v.lstrip("@")
+              ent = await client.get_entity(name)
+              return utils.get_peer_id(ent)
+
+
+          async def describe(client, pid):
+              try:
+                  ent = await client.get_entity(pid)
+                  name = getattr(ent, "title", None) or getattr(ent, "first_name", None) or "؟"
+                  return f"{name} ({pid})"
+              except Exception:
+                  return str(pid)
+
+
+          async def check_links(client, src_raw, tgt_raw):
+              log("فحص الروابط والمعرّفات:")
+              try:
+                  pid = await resolve(client, src_raw)
+                  log(f"✅ المستودع: {await describe(client, pid)}")
+              except Exception as e:
+                  log(f"❌ المستودع ({src_raw}): {e}")
+              for t in tgt_raw:
+                  try:
+                      pid = await resolve(client, t)
+                      log(f"✅ مجموعة: {await describe(client, pid)}")
+                  except Exception as e:
+                      log(f"❌ مجموعة ({t}): {e}")
+              log("انتهى الفحص.")
+
+
+          async def list_groups(client):
+              log("مجموعاتك وقنواتك (الرقم — الاسم):")
+              n = 0
+              async for d in client.iter_dialogs():
+                  if d.is_group or d.is_channel:
+                      log(f"{d.id}  —  {d.name}")
+                      n += 1
+              log(f"المجموع: {n}")
+
+
+          # ---------------- قراءة المستودع ----------------
+          async def read_source(client, state):
+              stats = {"added": 0, "skipped": 0}
+
+              if state["top_id"]:
+                  new_top = state["top_id"]
+                  async for m in client.iter_messages(SOURCE, min_id=state["top_id"], wait_time=0):
+                      new_top = max(new_top, m.id)
+                      add_message(state, m, stats)
+                  state["top_id"] = new_top
+                  save_state(state)
+                  log(f"الرسائل الجديدة: {stats['added']}")
+
+              if not state["complete"]:
+                  try:
+                      total = (await client.get_messages(SOURCE, limit=0)).total
+                  except Exception:
+                      total = None
+                  if state["scanned"]:
+                      log(f"أكمل القراءة من وين وقفت: مقروء {state['scanned']}"
+                          + (f" من {total}" if total else ""))
+                  else:
+                      log("أول قراءة للمستودع" + (f"، عدد الرسائل: {total}" if total else "")
+                          + " (تنحفظ أثناء القراءة، تقدر توقفها وترجع)")
+
+                  retries = 0
+                  while True:
+                      remaining = None
+                      if POOL:
+                          remaining = max(0, POOL - state["scanned"])
+                      if remaining == 0:
+                          state["complete"] = True
+                          break
+                      try:
+                          async for m in client.iter_messages(
+                              SOURCE, offset_id=state["bottom_id"], limit=remaining, wait_time=0
+                          ):
+                              if stopped():
+                                  save_state(state)
+                                  return False
+                              if state["top_id"] == 0:
+                                  state["top_id"] = m.id
+                              state["bottom_id"] = m.id
+                              state["scanned"] += 1
+                              add_message(state, m, stats)
+                              if state["scanned"] % SAVE_EVERY == 0:
+                                  save_state(state)
+                                  log(f"تمت قراءة {state['scanned']}"
+                                      + (f" من {total}" if total else "") + " ...")
+                          state["complete"] = True
+                          break
+                      except E.FloodWaitError as e:
+                          save_state(state)
+                          log(f"تيليجرام طلب الانتظار {e.seconds} ثانية...")
+                          await nap(e.seconds + 5)
+                          if stopped():
+                              return False
+                      except TRANSIENT as e:
+                          save_state(state)
+                          retries += 1
+                          if retries > 20:
+                              raise
+                          log(f"انقطع الاتصال أثناء القراءة ({type(e).__name__})، أعيد المحاولة {retries}...")
+                          await nap(5)
+                          if stopped():
+                              return False
+                          await ensure_connected(client)
+                  save_state(state)
+
+              log(f"انتهت القراءة | المحفوظ: {len(state['messages'])} | "
+                  f"تجاوز بالفلتر: {stats['skipped']}")
+              return True
+
+
+          # ---------------- النقل ----------------
+          async def work(client):
+              done = load_json(DONE_FILE, {})
+
+              state = load_state()
+              if not await read_source(client, state):
+                  log("⏹ تم الإيقاف (القراءة محفوظة).")
+                  return
+              msgs = state["messages"]
+
+              if not msgs:
+                  log("ما لقيت رسائل صالحة بالمستودع.")
+                  return
+
+              for target in TARGETS:
+                  key = f"{SOURCE}:{target}"
+                  target_done = set(done.get(key, []))
+                  todo = [i for i in msgs if i not in target_done]
+                  random.shuffle(todo)
+                  if COUNT:
+                      todo = todo[:COUNT]
+                  log(f"\n--- المجموعة {target}: {len(todo)} رسالة ---")
+
+                  sent = 0
+                  fatal = False
+                  batch_size = max(1, min(BATCH_SIZE, 100))
+                  for i in range(0, len(todo), batch_size):
+                      if stopped():
+                          log("⏹ تم الإيقاف.")
+                          return
+                      batch = todo[i:i + batch_size]
+                      attempt = 0
+                      while True:
+                          try:
+                              await client.forward_messages(
+                                  target, batch, from_peer=SOURCE, drop_author=HIDE_SENDER
+                              )
+                              sent += len(batch)
+                              target_done.update(batch)
+                              done[key] = list(target_done)
+                              save_json(DONE_FILE, done)
+                              log(f"تم ({sent}/{len(todo)})")
+                              break
+                          except (E.FloodWaitError, E.SlowModeWaitError) as e:
+                              log(f"تيليجرام طلب الانتظار {e.seconds} ثانية...")
+                              await nap(e.seconds + 5)
+                              if stopped():
+                                  log("⏹ تم الإيقاف.")
+                                  return
+                          except FATAL_TARGET as e:
+                              log(f"❌ ما أقدر أرسل لهذي المجموعة ({type(e).__name__}) — أتجاوزها.")
+                              fatal = True
+                              break
+                          except TRANSIENT as e:
+                              attempt += 1
+                              if attempt > 6:
+                                  log("انقطاع متكرر، أوقفت هذي المجموعة (أعد التشغيل وراح يكمل).")
+                                  fatal = True
+                                  break
+                              log(f"مشكلة اتصال ({type(e).__name__})، إعادة المحاولة {attempt}/6...")
+                              await nap(min(5 * attempt, 30))
+                              if stopped():
+                                  log("⏹ تم الإيقاف.")
+                                  return
+                              await ensure_connected(client)
+                          except E.RPCError as e:
+                              log(f"تعذر إرسال دفعة، أتجاوزها: {type(e).__name__}")
+                              target_done.update(batch)
+                              done[key] = list(target_done)
+                              save_json(DONE_FILE, done)
+                              break
+
+                      if fatal:
+                          break
+
+                      if sent < len(todo):
+                          wait = max(MIN_DELAY_FLOOR, random.uniform(DELAY_MIN, DELAY_MAX))
+                          log(f"الانتظار {wait:.1f} ثانية...")
+                          await nap(wait)
+
+                  log(f"انتهت المجموعة {target}.")
+
+              log("\nانتهى كل شي. توقف السكريبت.")
+
+
+          async def run(log_fn, ask, stop, data_dir, mode="forward"):
+              global STOP, _LOG, SOURCE, TARGETS, COUNT, BATCH_SIZE
+              global DELAY_MIN, DELAY_MAX, HIDE_SENDER, CACHE_FILE
+              STOP = stop
+              _LOG = log_fn
+              os.makedirs(data_dir, exist_ok=True)
+              os.chdir(data_dir)
+
+              s = load_json("settings.json", {})
+              src_raw = s.get("source", "-1004356912418")
+              tgt_raw = s.get("targets", ["-1003939717423"])
+              COUNT = int(s.get("count", 0))
+              BATCH_SIZE = int(s.get("batch", 15))
+              DELAY_MIN = float(s.get("dmin", 6))
+              DELAY_MAX = float(s.get("dmax", 7))
+              HIDE_SENDER = bool(s.get("hide", True))
+              proxy_raw = s.get("proxy", "")
+
+              client = None
+              try:
+                  client = build_client(proxy_raw)
+                  await login(client, ask)
+                  try:
+                      me = await client.get_me()
+                      log(f"✅ تم تسجيل الدخول: {me.first_name or ''}")
+                  except Exception:
+                      log("✅ تم تسجيل الدخول.")
+                  log("جاري تحميل المحادثات...")
+                  await client.get_dialogs()
+
+                  if mode == "list":
+                      await list_groups(client)
+                      return
+
+                  if mode == "check":
+                      await check_links(client, src_raw, tgt_raw)
+                      return
+
+                  try:
+                      SOURCE = await resolve(client, src_raw)
+                  except Exception as e:
+                      log(f"ما لقيت المستودع ({src_raw}): {e}")
+                      return
+                  TARGETS = []
+                  for t in tgt_raw:
+                      try:
+                          pid = await resolve(client, t)
+                      except Exception as e:
+                          log(f"ما لقيت المجموعة ({t}): {e}")
+                          continue
+                      if pid == SOURCE:
+                          log(f"⚠ تجاهلت ({t}) لأنها نفس المستودع.")
+                      elif pid in TARGETS:
+                          log(f"⚠ تجاهلت ({t}) مكررة.")
+                      else:
+                          TARGETS.append(pid)
+                  if not TARGETS:
+                      log("ما في مجموعة صالحة. افتح الإعدادات وصحح المجموعات أو الروابط.")
+                      return
+                  CACHE_FILE = f"source_cache_{SOURCE}.json"
+                  log(f"المستودع: {SOURCE} | المجموعات: {TARGETS} | "
+                      f"العدد: {COUNT or 'الكل'} | الدفعة: {BATCH_SIZE} | "
+                      f"الانتظار: {DELAY_MIN}-{DELAY_MAX} ث")
+                  await work(client)
+              except RuntimeError as e:
+                  log("⚠", e)
+              except Exception as e:
+                  log("خطأ:", repr(e))
+                  log(traceback.format_exc())
+              finally:
+                  if client is not None:
+                      try:
+                          await client.disconnect()
+                      except Exception:
+                          pass
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Accept licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: levi-f-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
